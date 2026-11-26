@@ -4,7 +4,9 @@ A support chat widget for a company website. Visitors ask questions in a chat bu
 
 **Works with Claude (direct or on Amazon Bedrock), OpenAI or Gemini.** One setting (`MODEL_PROVIDER`) picks the model; the prompt, the JSON answer format, the citation checks, the guardrails and the tests are the same for all of them. Claude, OpenAI and Gemini were tested live on the same questions (results below).
 
-**Runs on AWS too:** a one-command, pay-per-use deployment to AWS Lambda with Claude through Amazon Bedrock and hard cost caps, with a one-command teardown. See [Deploy on AWS](#deploy-on-aws-lambda--amazon-bedrock).
+**Runs on AWS too:** a one-command, pay-per-use deployment to AWS Lambda (Claude through Amazon Bedrock, or another provider by one setting) with hard cost caps, with a one-command teardown. See [Deploy on AWS](#deploy-on-aws-lambda--amazon-bedrock).
+
+**Status:** Claude (direct API), OpenAI and Gemini were tested live on the same questions (1 and 3 November 2026). The live AWS Lambda deployment answers with Gemini: Claude through Amazon Bedrock is built and tested with mocked AWS calls, but NOT proven live, because AWS has not enabled Bedrock for this new account.
 
 The demo company is the fictional **Orbitly** (a project-scheduling SaaS), using the same knowledge base as [rag-knowledge-assistant](https://github.com/ParishSynthMind/rag-knowledge-assistant).
 
