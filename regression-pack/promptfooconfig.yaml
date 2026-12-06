@@ -1,0 +1,19 @@
+# Regression pack for the website support chatbot (playbook rule B25).
+# Run: npx promptfoo@latest eval -c promptfooconfig.yaml   (then: npx promptfoo@latest view)
+# The two providers are the OLD (accepted) setup and the NEW (candidate) setup. Change `model` to real
+# model IDs for a real swap, e.g. claude-sonnet-5-5 against its replacement; the stubs are for the demo.
+description: Orbitly support chatbot, old versus new model
+prompts:
+  - "{{message}}"   # the real prompt lives in app/llm.py; provider.py runs the whole app, so this is only a label
+providers:
+  - id: file://provider.py
+    label: old-stub
+    config: { model: old-stub, pythonExecutable: ../.venv/bin/python }
+  - id: file://provider.py
+    label: new-stub
+    config: { model: new-stub, pythonExecutable: ../.venv/bin/python }
+defaultTest:
+  assert:
+    - type: python
+      value: file://assert_checks.py
+tests: file://cases.yaml
