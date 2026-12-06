@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import guardrails
+from . import guardrails, trust
 from .config import ROOT, Settings
 from .kb import KnowledgeBase
 from .notifiers import make_notifier
@@ -24,6 +24,8 @@ DONT_KNOW = ("I don't have that in our help docs, so I'd rather not guess. "
              "I can pass your question to a person on the team and they'll reply by email.")
 HUMAN_OK = ("Of course. I'm an AI assistant, so I'll pass you to a person: leave your name and email "
             "and someone from the team will get back to you.")
+HELD_BACK = ("I'm not sure enough about that to give you an answer I can stand behind, so I'd rather not guess. "
+             "I can pass your question to a person on the team and they'll reply by email.")
 UNAVAILABLE = ("Sorry, the assistant isn't available right now. Leave your name and email "
                "and the team will answer your question directly.")
 
@@ -186,6 +188,14 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
                     citations.append(c)
 
         if result.status == "answered" and citations:
+            # Safe answers: send only what is grounded in the sections it cites and whose figures
+            # are all in those sections. Otherwise hold it back, log it and offer a person.
+            cited = [hits[i - 1] for i in dict.fromkeys(result.citations) if isinstance(i, int) and 1 <= i <= len(hits)]
+            verdict = trust.check_reply(message, result.answer, cited, settings.confidence_threshold, kb.idf)
+            if not verdict.ok:
+                log.info("Answer held back (%s): %s", verdict.reason, "; ".join(verdict.detail))
+                store.log_held_back(message, verdict.reason, verdict.detail, result.answer)
+                return reply(HELD_BACK, "held_back", offer_handover=True, reason=verdict.reason, first_turn=first)
             return reply(result.answer, "answered", citations, first_turn=first)
         if result.status == "needs_human":
             return reply(result.answer or HUMAN_OK, "needs_human", offer_handover=True, reason="needs_human", first_turn=first)

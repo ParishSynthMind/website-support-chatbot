@@ -11,6 +11,7 @@ from app.config import Settings  # noqa: E402
 from app.llm import AnswerResult  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.store import Store  # noqa: E402
+from app.trust import extract_figures  # noqa: E402
 
 
 class FakeAnswerer:
@@ -25,7 +26,19 @@ class FakeAnswerer:
         self.calls.append({"question": question, "history": history, "hits": hits})
         if self.error:
             raise self.error
-        return self.next
+        return self._cited_properly(self.next, hits)
+
+    @staticmethod
+    def _cited_properly(result, hits):
+        """Like a real model, point the citation at the section that holds the figures in the answer
+        (the safe-answers check rejects a figure the cited section does not contain)."""
+        figures = extract_figures(result.answer)
+        if result.status != "answered" or result.citations != [1] or not figures:
+            return result
+        for i, h in enumerate(hits, 1):
+            if figures <= extract_figures(h.chunk.text):
+                return AnswerResult(result.status, result.answer, [i], result.input_tokens, result.output_tokens)
+        return result
 
 
 class FakeNotifier:

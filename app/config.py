@@ -60,6 +60,9 @@ class Settings:
     rate_limit_per_day: int = 100
     trust_proxy_headers: bool = False
     top_k: int = 5
+    # Safe answers: the share (0 to 1) of the visitor's content words that the cited sections must
+    # cover before an answer is sent. Lower answers more, higher hands over more. 0 switches the rule off.
+    confidence_threshold: float = 0.5
 
     allowed_origins: list = field(default_factory=lambda: ["*"])
 
@@ -111,6 +114,7 @@ class Settings:
             rate_limit_per_day=_int("RATE_LIMIT_PER_DAY", 100),
             trust_proxy_headers=_bool("TRUST_PROXY_HEADERS", False),
             top_k=_int("TOP_K", 5),
+            confidence_threshold=_float("CONFIDENCE_THRESHOLD", 0.5),
             allowed_origins=origins,
             notifier=e("NOTIFIER", "console").lower(),
             smtp_host=e("SMTP_HOST", ""),

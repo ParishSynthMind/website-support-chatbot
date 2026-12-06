@@ -44,9 +44,17 @@ CANNED = [
 def _canned(question, hits):
     for pattern, source, text in CANNED:
         if re.search(pattern, question, re.I):
-            for i, h in enumerate(hits, 1):
-                if h.chunk.source == source:
+            # cite the section of that file that actually holds the answer's figures
+            from app.trust import extract_figures
+
+            want = {f for f in extract_figures(text) if f[0] in ("money", "percent")} or \
+                {f for f in extract_figures(text) if f[0] == "number"}
+            same = [(i, h) for i, h in enumerate(hits, 1) if h.chunk.source == source]
+            for i, h in same:
+                if want <= extract_figures(h.chunk.text):
                     return text, source, i
+            if same:
+                return text, source, same[0][0]
     return None
 
 

@@ -11,6 +11,12 @@ def ask(client, message, history=None, headers=None):
     return client.post("/chat", json={"message": message, "history": history or []}, headers=headers or {})
 
 
+def body_hit_index(body, client):
+    """Index (in the retrieved list) of the section the reply cited."""
+    heading = body["citations"][0]["heading"]
+    return [h.chunk.heading for h in client.answerer.calls[0]["hits"]].index(heading)
+
+
 def test_health_and_static_files(client):
     assert client.get("/health").json()["documents"] == ["integrations.md", "pricing.md", "refunds-and-cancellations.md"]
     page = client.get("/")
@@ -25,9 +31,9 @@ def test_answer_comes_back_with_checked_citations(client):
     assert r.status_code == 200
     assert body["status"] == "answered"
     assert body["reply"] == "The Growth plan is $49 a month."
-    first_hit = client.answerer.calls[0]["hits"][0].chunk
-    assert body["citations"] == [{"source": first_hit.source, "heading": first_hit.heading}]
-    assert first_hit.source == "pricing.md"
+    cited = client.answerer.calls[0]["hits"][body_hit_index(body, client)].chunk
+    assert body["citations"] == [{"source": cited.source, "heading": cited.heading}]
+    assert cited.source == "pricing.md" and cited.heading.startswith("Growth")
     assert body["offer_handover"] is False
 
 

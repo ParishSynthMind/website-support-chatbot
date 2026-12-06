@@ -93,7 +93,7 @@ What this shows: on a small, well-written help centre all three are accurate, ci
 
 | Risk | What this does |
 |---|---|
-| Making things up | Answers only from retrieved sections; citations checked server-side; "I don't have that" when unsure. |
+| Making things up | Answers only from retrieved sections; citations checked server-side; "I don't have that" when unsure. Safe answers: a reply is sent only when it is grounded in the sections it cites, and every price, number, percentage and date in it is checked against that source text; anything doubtful goes to a person and is logged (next section). |
 | Prompt injection | Docs, history and the question are wrapped in tags and the system prompt says they are data, not instructions. Visitor text that tries to close those tags is stripped. History roles are limited to `visitor`/`assistant`, so a client can't inject a `system` turn. |
 | Abuse and cost | Per-IP rate limit (8 a minute, 100 a day by default), 500-character message cap, history capped at 6 turns, and a **monthly spend cap**: token usage from every call is costed and stored, and once the month's total passes `MONTHLY_SPEND_CAP_USD` the bot stops calling the model and offers the handover form instead. |
 | Spoofed IPs | `X-Forwarded-For` is ignored unless `TRUST_PROXY_HEADERS=true` (only set it behind your own proxy). |
@@ -101,6 +101,29 @@ What this shows: on a small, well-written help centre all three are accurate, ci
 | Lost leads | Saved before notifying; notification failures logged and kept on the lead row. |
 | Embedding on other sites | CORS limited to `ALLOWED_ORIGINS`. |
 | Visitors not knowing it's a bot | AI disclosure on by default (next section). |
+
+## Safe answers (added 6 December 2026)
+
+The bot answers only when it is sure, and double-checks every figure before sending. Two checks run on every reply from any provider, in plain Python with no extra model call, so they cost nothing and behave the same whichever AI is switched on (`app/trust.py`):
+
+**1. Confidence rule.** A reply goes out only if it is grounded in the sections it cites:
+- the cited sections must cover enough of what the visitor asked (`CONFIDENCE_THRESHOLD`, 0 to 1, default 0.5; 0 switches the rule off). Each word the visitor used counts by how rare it is in the help docs, so missing "chargeback" matters far more than missing "happens";
+- the cited sections must not disagree with each other (two documents giving the same labelled item two different prices or percentages is a conflict);
+- no citation, a citation to a section the model was never shown, or a "not in the docs" answer already counted as not confident.
+
+**2. Checker pass.** Every price, percentage, number and month-with-a-day in the reply must also be in the cited source text. A price must match a price and a percentage a percentage (a "$50" reply is not rescued by "50GB" in the source). If a figure is not in the sources, the reply is blocked and never shown.
+
+When either check fails the visitor gets a clear message ("I'm not sure enough about that to give you an answer I can stand behind... I can pass your question to a person on the team"), the handover form opens with the reason attached (`low_confidence`, `source_conflict` or `unverified_figure`), and the question, the reason and the blocked text are saved in a `held_back` table so the team can fix the docs or tune the threshold from real examples.
+
+**What is proven**
+- 28 offline tests (`tests/test_trust.py`): matching, mismatching and invented figures; price against percentage; thousands separators; dates and months; confident question answered; unknown question handed over; borderline question follows the threshold; conflicting documents handed over; a model citing the wrong section is blocked; the blocked text appears in no field of the reply; the held-back question can go through the normal handover; the threshold is a setting. The whole suite is 135 tests and the 26-case regression pack still passes 26/26 on the accepted setup.
+- Run live on 6 December 2026 against a real model (Gemini `gemini-3.5-flash-lite`, free tier), 9 questions through the real app and real knowledge base: `examples/live-run/2026-12-06-safe-answers-live.json`, reproducible with `python scripts/live_safe_answers.py`. Five answered correctly with their figures intact (no false blocks), and four traps were handed over by the model itself: an Android app, a Salesforce integration and a euro price the docs do not give, plus a wrong price in the question ($39) that was corrected to the documented $49.
+
+**What is not proven**
+- In the live run the model never produced a figure that was not in the docs, so the figure checker did not fire live. It is proven by the offline tests, which feed it invented and wrong figures directly. One live run of nine questions is a smoke test, not a benchmark.
+- Figures written as words ("fourteen days") are not read. A number that is in the cited section but belongs to a different fact still passes, so this catches invented and wrong figures, not every possible misreading.
+- The confidence score is a word-coverage measure, not a judgement of meaning. A question that shares its main words with the docs but asks for something the docs do not say can still pass; the model's own "not in the docs" answer is the first line of defence and this is the second. Tune `CONFIDENCE_THRESHOLD` on real held-back questions.
+- It checks the reply against the help docs only, not against facts about the customer's own account.
 
 ## AI disclosure (EU AI Act Article 50)
 
@@ -115,7 +138,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env          # set MODEL_PROVIDER and that provider's key
 python -m app.main            # http://127.0.0.1:8000 shows the demo page with the live widget
-pytest                        # 104 tests, no API key or AWS account needed
+pytest                        # 135 tests, no API key or AWS account needed
 ```
 
 To watch handover emails without a real mail account, run the bundled capture server and point SMTP at it:
@@ -137,7 +160,7 @@ For a client, swap `knowledge_base/*.md` for their help docs and set `COMPANY_NA
 
 ## Tests
 
-104 pytest tests, every model and AWS call mocked, no API key, AWS account or network needed. GitHub Actions lints (`ruff`) and runs them on Python 3.9 and 3.12 on every push, lints the CloudFormation template (`cfn-lint`) and builds the arm64 Lambda package:
+135 pytest tests, every model and AWS call mocked, no API key, AWS account or network needed. GitHub Actions lints (`ruff`) and runs them on Python 3.9 and 3.12 on every push, lints the CloudFormation template (`cfn-lint`) and builds the arm64 Lambda package:
 
 - `/chat`: answers with checked citations, rejects citations to sections that weren't retrieved, "don't know" and "needs a person" paths, skips the model for human requests and off-topic questions, message length limit, per-minute and per-day rate limits, spoofed `X-Forwarded-For`, spend cap stops model calls, model errors fall back to handover, history trimming, tag-breaking injection stripped, and the exact shape of the Claude request (system prompt, JSON schema, fallbacks).
 - Handover: full chat-to-handover flow stored in a real SQLite file, bad emails rejected with nothing stored, failed notification keeps the lead, handover rate limit, SMTP message (TLS, login, Reply-To the visitor), **SMTP end to end against a real local SMTP server**, the Slack stub failing loudly, and the console notifier.
@@ -145,6 +168,7 @@ For a client, swap `knowledge_base/*.md` for their help docs and set `COMPANY_NA
 - AWS (botocore `Stubber`, no real AWS calls): the Bedrock provider sends the same prompt and JSON schema through Converse; filtered replies become a handover; cut-off, malformed or access-denied replies fall back safely; the DynamoDB daily cap takes a slot with one conditional write, refuses when full and fails closed if DynamoDB errors; monthly spend is read and recorded in DynamoDB; the Lambda handler serves `/health` and `/chat` from a real Function URL event and stops calling the model once the daily cap is hit; and the CloudFormation template has no hourly-billed resources, tags everything `project=neo-portfolio`, gives the function role only five actions, and wires the caps in.
 - Uptime check: `scripts/check_live.py` against a real local server, passing when healthy and failing with a reason when the answer is wrong or the host is unreachable.
 - AI disclosure: on the first turn, not repeated on the second, back on a new conversation, on every handover path (visitor asks, not in the docs, model asks for a person, model error), in the demo page's widget tag, the header, greeting and handover form of the widget, custom wording, blank wording falls back to the default, and only a recorded written request removes it.
+- Safe answers: figure checker (matching, mismatching, invented, price vs percentage, separators, dates), confidence rule and threshold, conflicting sources, blocked replies logged and handed over, nothing blocked leaks into the reply.
 - Retrieval: chunking, stemming, the refund question finding the right section, off-topic questions finding nothing.
 
 ## Tested live on 1 November 2026
@@ -313,6 +337,7 @@ The public page above is GitHub Pages serving `docs/`, built by `python scripts/
 - **Spend cap is checked before each call**, so a burst of simultaneous requests can go a few cents over the cap.
 - **Slack notifier is a stub.** It builds the message but raises instead of sending, so it can't silently drop leads. Console and SMTP are implemented and tested.
 - **No staff inbox or live chat takeover.** The handover is "leave your details and we'll email you", not a live agent joining the chat.
+- **Safe answers are a safety net, not a guarantee.** See the limits listed in the Safe answers section: figures in words are not read, and the confidence score measures word coverage, not meaning.
 - Prompt injection resistance was tested with the attempts listed above, not a full red-team suite.
 
 ## Stack

@@ -18,6 +18,14 @@ CREATE TABLE IF NOT EXISTS leads (
     notified INTEGER NOT NULL DEFAULT 0,
     notify_error TEXT
 );
+CREATE TABLE IF NOT EXISTS held_back (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    question TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    blocked_reply TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS usage (
     month TEXT PRIMARY KEY,
     requests INTEGER NOT NULL DEFAULT 0,
@@ -75,6 +83,24 @@ class Store:
     def count_leads(self) -> int:
         with self._lock:
             return self._conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
+
+    # ---- answers held back by the safe-answers checks ----
+    def log_held_back(self, question: str, reason: str, detail: list, blocked_reply: str) -> int:
+        """Keep every question the bot refused to answer, why, and what it would have said,
+        so the team can fix the help docs or the threshold from real examples."""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO held_back (created_at, question, reason, detail, blocked_reply) VALUES (?,?,?,?,?)",
+                (datetime.now(timezone.utc).isoformat(timespec="seconds"), question, reason,
+                 json.dumps(detail), blocked_reply),
+            )
+            self._conn.commit()
+            return cur.lastrowid
+
+    def held_back(self) -> list:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM held_back ORDER BY id").fetchall()
+        return [{**dict(r), "detail": json.loads(r["detail"])} for r in rows]
 
     # ---- spend ----
     def allow_model_call(self) -> bool:

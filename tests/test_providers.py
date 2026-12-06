@@ -179,13 +179,26 @@ def test_gemini_fallback_can_be_switched_off(monkeypatch):
     assert fake.tried == ["gemini-3.5-flash-lite"]
 
 
+class _CitesTheRightSection:
+    """The fake provider clients always cite section 1. A real model cites the section that holds its
+    figures, and the safe-answers check rejects a figure its cited section lacks, so re-point it."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def answer(self, question, history, hits):
+        from tests.conftest import FakeAnswerer
+
+        return FakeAnswerer._cited_properly(self.inner.answer(question, history, hits), hits)
+
+
 @pytest.mark.parametrize("provider", sorted(CASES))
 def test_chat_endpoint_works_the_same_with_each_provider(provider, tmp_path):
     cls, fake_cls, _ = CASES[provider]
     settings = Settings(database_path=tmp_path / "t.sqlite3", model_provider=provider)
     answerer = make_answerer(settings, client=fake_cls())
     assert isinstance(answerer, cls)
-    app = create_app(settings, answerer=answerer, notifier=SimpleNamespace(notify=lambda lead: None),
+    app = create_app(settings, answerer=_CitesTheRightSection(answerer), notifier=SimpleNamespace(notify=lambda lead: None),
                      store=Store(settings.database_path))
     client = TestClient(app)
     body = client.post("/chat", json={"message": "How much is the Growth plan per month?"}).json()

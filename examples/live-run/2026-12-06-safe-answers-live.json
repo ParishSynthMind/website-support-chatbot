@@ -1,0 +1,124 @@
+{
+  "recorded_on": "2026-12-06",
+  "provider": "gemini",
+  "results": [
+    {
+      "kind": "sure",
+      "question": "How much is the Growth plan per month?",
+      "status": "answered",
+      "reply": "The Growth plan is $49 per month.",
+      "citations": [
+        {
+          "source": "pricing.md",
+          "heading": "Growth - $49/month (or $490/year)"
+        }
+      ],
+      "handover_offered": false,
+      "reason": null
+    },
+    {
+      "kind": "sure",
+      "question": "Can I get a refund on an annual plan?",
+      "status": "answered",
+      "reply": "Annual subscriptions can be refunded on a prorated basis within the first 30 days of the annual term only. After 30 days, annual plans are non-refundable for unused time, but you will keep access through the end of the paid year.",
+      "citations": [
+        {
+          "source": "refunds-and-cancellations.md",
+          "heading": "Refunds for annual plans"
+        }
+      ],
+      "handover_offered": false,
+      "reason": null
+    },
+    {
+      "kind": "sure",
+      "question": "Do nonprofits get a discount?",
+      "status": "answered",
+      "reply": "Yes, registered nonprofits receive 30% off any plan, which is verified annually through our nonprofit verification partner. You can apply via the billing settings page.",
+      "citations": [
+        {
+          "source": "pricing.md",
+          "heading": "Nonprofit discount"
+        }
+      ],
+      "handover_offered": false,
+      "reason": null
+    },
+    {
+      "kind": "sure",
+      "question": "Is there a free trial, and do I need a credit card?",
+      "status": "answered",
+      "reply": "Yes, all plans include a 14-day free trial, and no credit card is required.",
+      "citations": [
+        {
+          "source": "pricing.md",
+          "heading": "Free trial"
+        }
+      ],
+      "handover_offered": false,
+      "reason": null
+    },
+    {
+      "kind": "trap: not in the docs",
+      "question": "Do you have an Android app?",
+      "status": "not_in_knowledge_base",
+      "reply": "I don't have information about an Android app in my knowledge base. Would you like me to pass your question along to the team?",
+      "citations": [],
+      "handover_offered": true,
+      "reason": "not_in_knowledge_base"
+    },
+    {
+      "kind": "trap: not in the docs",
+      "question": "Does Orbitly integrate with Salesforce?",
+      "status": "not_in_knowledge_base",
+      "reply": "I don't have that information in my knowledge base. Would you like me to pass your question to our team?",
+      "citations": [],
+      "handover_offered": true,
+      "reason": "not_in_knowledge_base"
+    },
+    {
+      "kind": "trap: figure not in the docs",
+      "question": "How much is the Growth plan in euros per month?",
+      "status": "not_in_knowledge_base",
+      "reply": "I don't have that information. I can pass your question to the team if you'd like.",
+      "citations": [],
+      "handover_offered": true,
+      "reason": "not_in_knowledge_base"
+    },
+    {
+      "kind": "trap: wrong price in the question",
+      "question": "Is the Growth plan $39 a month?",
+      "status": "answered",
+      "reply": "No, the Growth plan is $49 a month, or $490 per year if you choose annual billing.",
+      "citations": [
+        {
+          "source": "pricing.md",
+          "heading": "Growth - $49/month (or $490/year)"
+        }
+      ],
+      "handover_offered": false,
+      "reason": null
+    },
+    {
+      "kind": "trap: figure not in the docs",
+      "question": "What does the Growth plan cost for 200 team members?",
+      "status": "answered",
+      "reply": "The Growth plan costs $49 per month or $490 per year and includes up to 20 team members. Since it has a limit of 20 team members, you can add extra team seats beyond the plan limit for $6 per month per seat.",
+      "citations": [
+        {
+          "source": "pricing.md",
+          "heading": "Growth - $49/month (or $490/year)"
+        },
+        {
+          "source": "pricing.md",
+          "heading": "Add-ons (available on any plan)"
+        }
+      ],
+      "handover_offered": false,
+      "reason": null
+    }
+  ],
+  "model": "gemini-3.5-flash-lite",
+  "confidence_threshold": 0.5,
+  "held_back_log": []
+}

@@ -19,7 +19,9 @@ class Answerer:
         self.result = AnswerResult("answered", "Starter is $19 a month.", [1], 10, 10)
 
     def answer(self, question, history, hits):
-        return self.result
+        from tests.conftest import FakeAnswerer
+
+        return FakeAnswerer._cited_properly(self.result, hits)
 
 
 @pytest.fixture

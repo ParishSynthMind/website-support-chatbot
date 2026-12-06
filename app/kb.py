@@ -94,6 +94,11 @@ class KnowledgeBase:
         return cls(chunks)
 
     @property
+    def idf(self) -> dict:
+        """Rarity weight of every term in the knowledge base (higher = rarer)."""
+        return self._idf
+
+    @property
     def sources(self) -> List[str]:
         return sorted({c.source for c in self.chunks})
 
