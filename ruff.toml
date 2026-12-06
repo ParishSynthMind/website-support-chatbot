@@ -4,3 +4,7 @@ target-version = "py39"
 
 [lint]
 select = ["E", "F", "W"]
+
+[lint.per-file-ignores]
+# canned demo answers are long single-line strings
+"regression-pack/stubs.py" = ["E501"]
