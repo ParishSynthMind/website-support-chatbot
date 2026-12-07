@@ -19,6 +19,10 @@ This static copy has no backend, so the widget replays a real conversation recor
 |---|---|
 | ![Handover form](media/widget-handover-form.png) | <img src="media/widget-mobile.png" width="260"> |
 
+## Watch it work
+
+[Watch the demo (MP4, opens in GitHub's player)](docs/media/website-support-chatbot-demo.mp4): a visitor asks the chatbot about pricing, it answers from the help docs with its source, refuses an instruction to hand out a discount, says so when the docs do not cover a question, and hands over to a person. Orbitly is a fictional demo company.
+
 ## Add it to any website
 
 One script tag:
