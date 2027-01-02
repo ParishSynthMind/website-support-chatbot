@@ -156,6 +156,53 @@ An example run on sample data is in `examples/monthly-tuning/` (`sample-unanswer
 
 **Status.** Built and tested offline on sample data. It has not been run on a live client: no real visitor questions have gone through it, the grouping and the draft-answer matching are simple word-based rules that have only been checked on the sample knowledge base, and the masking has not been checked against real visitors' wording. No model is called and nothing is sent anywhere by any of this. On AWS Lambda the log sits in `/tmp` (short-lived, like the SQLite leads), so a Lambda client needs `UNANSWERED_PATH` on durable storage before this is useful.
 
+## Failure alerts and monthly report (added 2 January 2027)
+
+**Status: built and tested offline.** 33 tests with a fake AI provider, a fake notifier and a recording email/SMS sender. It has not run on a client's site, and no real email or SMS has been sent by it.
+
+When the bot lets a visitor down, the owner hears about it at once, every failure is written down, and a plain-English report of what went wrong goes out weekly or monthly. A blind copy of every report comes to us, so we see what was missed too.
+
+| Failure | When | Severity |
+|---|---|---|
+| Provider error | the AI provider call raised an error; the visitor got "not available" and the handover offer | high |
+| Timeout | the AI provider call timed out | high |
+| Empty answer | the provider said "answered" but sent no text; the visitor is offered a person instead of a blank reply | medium |
+| Handover alert failed | a visitor asked for a person and the team's notification could not be sent (the lead is still saved) | critical |
+| Handover got no human reply | a handover is still not marked as answered after `FAILURE_HANDOVER_REPLY_HOURS` (default 24) | high |
+
+**How it works.** Each failure is one line in `data/failures.jsonl` (format in [`docs/FAILURE-LOG-CONTRACT.md`](docs/FAILURE-LOG-CONTRACT.md), the same format in all our packages): when, what failed, how serious, the visitor's question or the lead it affected, whether the owner was alerted, whether it was fixed. The owner is alerted by email through the same SMTP settings as the handover notifier (`NOTIFIER=smtp`) and/or by SMS through Twilio; an alert that can't be sent is written to the log, never raised into the chat. The team marks a handover as answered with `python -m app.failure_watch replied <lead id>`, which also closes its "no reply" failure. Detecting a reply straight from the support inbox is not built.
+
+The report counts the failures, lists each one, gives the time to alert the owner and the time to fix, and lists anything still open, including older ones, as HTML with a plain-text part. Settings are environment variables (see `.env.example`):
+
+| `FAILURE_REPORT_SCHEDULE` | Report covers | Sent to |
+|---|---|---|
+| `monthly` (default) | the whole previous calendar month | `FAILURE_OWNER_EMAIL`, blind copy to `FAILURE_OUR_COPY_EMAIL` |
+| `weekly` | the 7 days before the day it runs | the same |
+| `off` | no report | nobody. Failures are still logged and the owner is still alerted at the time |
+
+`FAILURE_OUR_COPY_EMAIL` defaults to `syntheticaiautomation@gmail.com` and can't be switched off (a blank value falls back to it).
+
+```bash
+python -m app.failure_watch replied 42                                # a person answered lead 42
+python -m app.failure_watch check                                     # flag handovers left unanswered
+python -m app.failure_watch report --dry-run                          # print this period's report
+python -m app.failure_watch report                                    # email it
+python -m app.failure_report open --config <json>                     # optional: the shared JSON-config runner
+```
+
+**Schedule runner.** Nothing is installed by this repo. On the client's server (or a container with the same `data/` volume):
+
+```cron
+*/15 * * * *  cd /opt/website-support-chatbot && .venv/bin/python -m app.failure_watch check
+0 8 1 * *     cd /opt/website-support-chatbot && .venv/bin/python -m app.failure_watch report   # monthly; "0 8 * * 1" for weekly
+```
+
+On macOS the same two commands go in a launchd plist with `StartInterval` 900 (check) and `StartCalendarInterval` Day 1, Hour 8 (report). On Render's free plan there is no persistent disk, so the log resets on each deploy; a client install needs the paid disk (see Deploy).
+
+**Proven (offline):** each failure point writes the log line and fires the owner alert (email and SMS fakes), a good answer logs nothing, a handover with no reply is raised once and only after the limit, a reply marks it fixed and the report shows the time it took, the report contains the failure, our copy is always a blind copy, `off` sends no report but still alerts at the time, and the weekly and monthly windows pick the right days. Two guards were broken on purpose (the empty-answer check and the "raise only once" check): 2 tests failed, then passed again once restored.
+
+**Not proven:** a real SMTP server or Twilio account sending these alerts, the scheduled runs on a client server, the AWS Lambda deploy (the no-reply check reads the SQLite store; the Lambda's DynamoDB store is not covered), and automatic detection of a reply sent from the support inbox.
+
 ## AI disclosure (EU AI Act Article 50)
 
 The widget says it is an AI before the visitor types anything: the header reads "AI assistant · answers from our help docs" and the greeting opens "Hi! I'm an AI assistant for Orbitly." The same line comes back from the API as `ai_disclosure` on the first turn of every conversation (no history, so a reloaded or resumed chat gets it again) and on every handover offer, so a client building their own front end can show it too. The handover form and the "talk to a person" replies say the visitor has been chatting with an AI assistant and a person will reply.
@@ -169,7 +216,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env          # set MODEL_PROVIDER and that provider's key
 python -m app.main            # http://127.0.0.1:8000 shows the demo page with the live widget
-pytest                        # 196 tests, no API key or AWS account needed
+pytest                        # 229 tests, no API key or AWS account needed
 ```
 
 To watch handover emails without a real mail account, run the bundled capture server and point SMTP at it:
@@ -191,7 +238,7 @@ For a client, swap `knowledge_base/*.md` for their help docs and set `COMPANY_NA
 
 ## Tests
 
-196 pytest tests, every model and AWS call mocked, no API key, AWS account or network needed. GitHub Actions lints (`ruff`) and runs them on Python 3.9 and 3.12 on every push, lints the CloudFormation template (`cfn-lint`) and builds the arm64 Lambda package:
+229 pytest tests, every model and AWS call mocked, no API key, AWS account or network needed. GitHub Actions lints (`ruff`) and runs them on Python 3.9 and 3.12 on every push, lints the CloudFormation template (`cfn-lint`) and builds the arm64 Lambda package:
 
 - `/chat`: answers with checked citations, rejects citations to sections that weren't retrieved, "don't know" and "needs a person" paths, skips the model for human requests and off-topic questions, message length limit, per-minute and per-day rate limits, spoofed `X-Forwarded-For`, spend cap stops model calls, model errors fall back to handover, history trimming, tag-breaking injection stripped, and the exact shape of the Claude request (system prompt, JSON schema, fallbacks).
 - Handover: full chat-to-handover flow stored in a real SQLite file, bad emails rejected with nothing stored, failed notification keeps the lead, handover rate limit, SMTP message (TLS, login, Reply-To the visitor), **SMTP end to end against a real local SMTP server**, the Slack stub failing loudly, and the console notifier.
@@ -201,6 +248,7 @@ For a client, swap `knowledge_base/*.md` for their help docs and set `COMPANY_NA
 - AI disclosure: on the first turn, not repeated on the second, back on a new conversation, on every handover path (visitor asks, not in the docs, model asks for a person, model error), in the demo page's widget tag, the header, greeting and handover form of the widget, custom wording, blank wording falls back to the default, and only a recorded written request removes it.
 - Safe answers: figure checker (matching, mismatching, invented, price vs percentage, separators, dates), confidence rule and threshold, conflicting sources, blocked replies logged and handed over, nothing blocked leaks into the reply.
 - Monthly tuning: a log line for every decline path, masking of personal details, duplicate questions grouped, drafts from the client's own docs, approve adds to the knowledge base, and nothing added without approval (see Monthly tuning).
+- Failure alerts: provider error, timeout, empty answer, a failed handover notification and a handover with no reply each logged and alerted, the report, our blind copy and the weekly, monthly and off schedules (see Failure alerts and monthly report).
 - Retrieval: chunking, stemming, the refund question finding the right section, off-topic questions finding nothing.
 
 ## Tested live on 1 November 2026

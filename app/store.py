@@ -84,6 +84,12 @@ class Store:
         with self._lock:
             return self._conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
 
+    def list_leads(self) -> list:
+        """id, time, name, email and question of every handover, oldest first (for the no-reply check)."""
+        with self._lock:
+            rows = self._conn.execute("SELECT id, created_at, name, email, question FROM leads ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
     # ---- answers held back by the safe-answers checks ----
     def log_held_back(self, question: str, reason: str, detail: list, blocked_reply: str) -> int:
         """Keep every question the bot refused to answer, why, and what it would have said,

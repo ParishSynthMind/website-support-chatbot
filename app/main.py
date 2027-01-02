@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import guardrails, trust
 from .config import ROOT, Settings
+from .failure_watch import make_watch
 from .kb import KnowledgeBase
 from .notifiers import make_notifier
 from .store import Store
@@ -62,12 +63,13 @@ def _kb_stamp(directory) -> tuple:
 
 
 def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None, store=None,
-               clock=None) -> FastAPI:
+               clock=None, failure_watch=None) -> FastAPI:
     settings = settings or Settings.from_env()
     kb = KnowledgeBase.from_dir(settings.knowledge_base_dir)
     kb_stamp = _kb_stamp(settings.knowledge_base_dir)
     store = store or Store(settings.database_path)
     notifier = notifier or make_notifier(settings)
+    watch = failure_watch or make_watch(settings)  # failure log + owner alerts (app/failure_watch.py)
     if answerer is None:
         from .llm import make_answerer
 
@@ -82,7 +84,7 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
     visits = VisitLog(settings.visits_path or Path(settings.database_path).parent / "visits.jsonl")
     unanswered = UnansweredLog(settings.unanswered_path or Path(settings.database_path).parent / "unanswered.jsonl")
     app.state.settings, app.state.store, app.state.kb, app.state.visits = settings, store, kb, visits
-    app.state.unanswered = unanswered
+    app.state.unanswered, app.state.failure_watch = unanswered, watch
 
     def count(request: Request) -> None:
         h = request.headers
@@ -202,9 +204,15 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
                    for t in body.history[-settings.max_history_turns:]]
         try:
             result = answerer.answer(message, history, hits)
-        except Exception:
+        except Exception as exc:
             log.exception("Model call failed")
             declined("model_error")
+            watch.provider_failed(message, exc)
+            return reply(UNAVAILABLE, "unavailable", offer_handover=True, reason="model_error", first_turn=first)
+        if result.status == "answered" and not (result.answer or "").strip():
+            log.warning("Model returned an empty answer")
+            declined("model_error")
+            watch.empty_answer(message)
             return reply(UNAVAILABLE, "unavailable", offer_handover=True, reason="model_error", first_turn=first)
 
         cost = guardrails.estimate_cost(result.input_tokens, result.output_tokens,
@@ -259,6 +267,7 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
         except Exception as exc:  # the lead is already saved; log and carry on
             log.exception("Handover notification failed for lead %s", lead_id)
             store.mark_notified(lead_id, error=f"{type(exc).__name__}: {exc}"[:500])
+            watch.handover_alert_failed(store.get_lead(lead_id), exc)
         return {"ok": True, "lead_id": lead_id,
                 "message": f"Thanks {name}. A person on the team has your question and will reply to {email}."}
 
