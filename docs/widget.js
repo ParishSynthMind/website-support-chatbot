@@ -214,7 +214,7 @@
     var typing = showTyping();
     fetch(cfg.api + "/chat", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text, history: prior })
+      body: JSON.stringify({ message: text, history: prior, page: location.pathname })
     }).then(function (r) {
       return r.json().then(function (d) { return { status: r.status, d: d }; });
     }).then(function (res) {

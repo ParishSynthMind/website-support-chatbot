@@ -11,6 +11,7 @@ COPY app ./app
 COPY knowledge_base ./knowledge_base
 COPY widget ./widget
 COPY demo ./demo
+COPY templates ./templates
 
 RUN useradd --create-home bot && mkdir -p /data && chown bot /data
 USER bot

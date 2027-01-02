@@ -16,6 +16,7 @@ from .config import ROOT, Settings
 from .kb import KnowledgeBase
 from .notifiers import make_notifier
 from .store import Store
+from .unanswered import UnansweredLog
 from .visits import VisitLog
 
 log = logging.getLogger("support_chatbot")
@@ -38,6 +39,7 @@ class Turn(BaseModel):
 class ChatIn(BaseModel):
     message: str
     history: List[Turn] = Field(default_factory=list, max_length=40)
+    page: str = Field("", max_length=2000)  # the page the visitor is on, for the unanswered-question log
 
 
 class HandoverIn(BaseModel):
@@ -54,10 +56,16 @@ def render_demo_page(note: str, widget_tag: str, extra_css: str = "") -> str:
             .replace("{{EXTRA_CSS}}", extra_css))
 
 
+def _kb_stamp(directory) -> tuple:
+    """Names, sizes and modified times of the knowledge-base files: changes when the owner approves an answer."""
+    return tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(Path(directory).glob("*.md")))
+
+
 def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None, store=None,
                clock=None) -> FastAPI:
     settings = settings or Settings.from_env()
     kb = KnowledgeBase.from_dir(settings.knowledge_base_dir)
+    kb_stamp = _kb_stamp(settings.knowledge_base_dir)
     store = store or Store(settings.database_path)
     notifier = notifier or make_notifier(settings)
     if answerer is None:
@@ -72,7 +80,9 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
     app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
                        allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
     visits = VisitLog(settings.visits_path or Path(settings.database_path).parent / "visits.jsonl")
+    unanswered = UnansweredLog(settings.unanswered_path or Path(settings.database_path).parent / "unanswered.jsonl")
     app.state.settings, app.state.store, app.state.kb, app.state.visits = settings, store, kb, visits
+    app.state.unanswered = unanswered
 
     def count(request: Request) -> None:
         h = request.headers
@@ -93,6 +103,19 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
         )
 
     disclosure = settings.disclosure()
+
+    def fresh_kb() -> KnowledgeBase:
+        """Pick up answers the owner approved (python -m app.digest approve) without a restart."""
+        nonlocal kb, kb_stamp
+        stamp = _kb_stamp(settings.knowledge_base_dir)
+        if stamp != kb_stamp:
+            try:
+                kb, kb_stamp = KnowledgeBase.from_dir(settings.knowledge_base_dir), stamp
+                app.state.kb = kb
+            except Exception:
+                log.exception("Could not reload the knowledge base; keeping the version already loaded")
+                kb_stamp = stamp
+        return kb
 
     def reply(text: str, status: str, citations=None, offer_handover=False, reason=None,
               first_turn=False) -> dict:
@@ -150,21 +173,29 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
             )
 
         first = not body.history
+        kb = fresh_kb()
+
+        def declined(reason: str) -> None:
+            unanswered.record(message, reason, body.page)
 
         if guardrails.wants_human(message):
+            declined("visitor_asked_for_person")
             return reply(HUMAN_OK, "handover", offer_handover=True, reason="visitor_request", first_turn=first)
 
         hits = kb.search(message, settings.top_k)
         if not hits:
             # Nothing in the docs even shares a keyword: don't spend a model call on it.
+            declined("not_in_knowledge_base")
             return reply(DONT_KNOW, "not_in_knowledge_base", offer_handover=True, reason="not_in_knowledge_base", first_turn=first)
 
         if store.month_spend() >= settings.monthly_spend_cap_usd:
             log.warning("Monthly spend cap reached; chat is answering with the handover offer only.")
+            declined("spend_cap")
             return reply(UNAVAILABLE, "unavailable", offer_handover=True, reason="spend_cap", first_turn=first)
 
         if not store.allow_model_call():
             log.warning("Daily model-call cap reached; chat is answering with the handover offer only.")
+            declined("daily_cap")
             return reply(UNAVAILABLE, "unavailable", offer_handover=True, reason="daily_cap", first_turn=first)
 
         history = [{"role": t.role, "text": guardrails.clean_text(t.text)[: settings.max_message_chars * 4]}
@@ -173,6 +204,7 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
             result = answerer.answer(message, history, hits)
         except Exception:
             log.exception("Model call failed")
+            declined("model_error")
             return reply(UNAVAILABLE, "unavailable", offer_handover=True, reason="model_error", first_turn=first)
 
         cost = guardrails.estimate_cost(result.input_tokens, result.output_tokens,
@@ -195,11 +227,14 @@ def create_app(settings: Optional[Settings] = None, answerer=None, notifier=None
             if not verdict.ok:
                 log.info("Answer held back (%s): %s", verdict.reason, "; ".join(verdict.detail))
                 store.log_held_back(message, verdict.reason, verdict.detail, result.answer)
+                declined(verdict.reason)
                 return reply(HELD_BACK, "held_back", offer_handover=True, reason=verdict.reason, first_turn=first)
             return reply(result.answer, "answered", citations, first_turn=first)
         if result.status == "needs_human":
+            declined("needs_human")
             return reply(result.answer or HUMAN_OK, "needs_human", offer_handover=True, reason="needs_human", first_turn=first)
         # "not_in_knowledge_base", or an "answered" with no checkable source: treat as not confident.
+        declined("not_in_knowledge_base" if result.status == "not_in_knowledge_base" else "no_checkable_source")
         text = result.answer if result.status == "not_in_knowledge_base" and result.answer else DONT_KNOW
         return reply(text, "not_in_knowledge_base", offer_handover=True, reason="not_in_knowledge_base", first_turn=first)
 

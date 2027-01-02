@@ -129,6 +129,33 @@ When either check fails the visitor gets a clear message ("I'm not sure enough a
 - The confidence score is a word-coverage measure, not a judgement of meaning. A question that shares its main words with the docs but asks for something the docs do not say can still pass; the model's own "not in the docs" answer is the first line of defence and this is the second. Tune `CONFIDENCE_THRESHOLD` on real held-back questions.
 - It checks the reply against the help docs only, not against facts about the customer's own account.
 
+## Monthly tuning: the unanswered-question log (added 2 January 2027)
+
+A bot is only as good as its help docs, and the docs always have gaps. This turns every gap into a small, approved fix instead of a lost customer. It is what a monthly care plan looks like for this build: the owner sees what visitors asked that the bot could not answer, decides the answer, and the bot knows it from then on.
+
+**The log.** Every time the bot declines, falls below the confidence threshold, says "I don't have that in our help docs", or passes the visitor to a person, it appends one line to `data/unanswered.jsonl`: the time, the visitor's question, the reason, and the page the visitor was on (the widget sends the page path; query strings and domains are dropped). Reasons are `not_in_knowledge_base`, `low_confidence`, `source_conflict`, `unverified_figure`, `needs_human`, `no_checkable_source`, `visitor_asked_for_person`, `spend_cap`, `daily_cap` and `model_error`. The file is local to the server (the `data/` folder, not committed to git, path settable with `UNANSWERED_PATH`), nothing sends it anywhere, and a failure to write it never breaks a chat.
+
+**Masking.** Personal details are masked before the line is written, so the unmasked text is never stored in this log: emails become `[email]`, phone numbers `[phone]`, card-style long numbers `[number]`, and names the visitor introduces themselves with ("my name is ...", "I'm ...", "Mr/Ms/Dr ...", a sign-off) become `[name]`. Emails, phones and long numbers are found by pattern and are reliable. A name dropped into a sentence without one of those lead-ins is not caught, because no simple rule can find every name; the owner reads the digest with that in mind. (The older `held_back` table in the database, from Safe answers, keeps the raw question for the team to handle the visitor's case; this log is the masked one meant for tuning.)
+
+**The daily digest.** `python -m app.digest digest` reads the log and your knowledge base and writes a plain-text digest (saved to `data/digests/digest-DATE.md`, shown in `templates/digest.md.tmpl` and `templates/digest-group.md.tmpl`). Questions that ask the same thing in different words are grouped and counted ("Do you have an Android app?", "is there an android app"), each group shows how many times it was asked, how many in the last 24 hours, why the bot could not answer, and which pages it came from. For each group it proposes either:
+- **a draft answer taken word for word from your own knowledge base**, with the file and section it came from, when one section really covers the question (a word-coverage check, the same idea as the confidence rule, with a stricter bar); or
+- **NEEDS OWNER INPUT**, when your docs never mention a word in the question, cover only part of it, or disagree with each other. The bot does not invent a draft.
+
+Questions where the visitor only asked for a person, or the assistant was unavailable (spend cap, daily cap, model error) are counted in a footer and get no proposed answer, because they are not gaps in the docs. The digest only reads. It never writes to the knowledge base.
+
+**The approve step.** For each group the owner chooses one of:
+- `python -m app.digest approve GROUP` adds the drafted answer as written;
+- `python -m app.digest approve GROUP --answer "your wording"` adds the owner's own wording (required when the digest says NEEDS OWNER INPUT; `--question` sets how the question is titled);
+- `python -m app.digest dismiss GROUP` says it is not a question for the bot and adds nothing.
+
+Approve appends one section to `knowledge_base/approved-answers.md`, records the decision (`data/unanswered-decisions.jsonl`) and marks the group resolved. **Nothing is added to the knowledge base without that command**: the log, the digest and the chat never write to it. A running bot picks up an approved answer on its next question, with no restart. If a resolved question is asked again after approval (the answer did not work), the group comes back in the next digest. An answer containing a heading line (`#`) is refused, so it cannot split the knowledge base. Scheduling the daily digest (for example a cron or launchd job that runs the digest command and emails the file to the owner) is set up per client; it is not part of this repo.
+
+An example run on sample data is in `examples/monthly-tuning/` (`sample-unanswered.jsonl` and the `sample-digest.md` the command produced from it).
+
+**Tests.** 61 offline tests in `tests/test_unanswered.py`: a log line for each of the ten decline paths and none for a confident answer; masking of emails, phone numbers in several formats, card-style numbers and introduced names, with prices, dates and ordinary questions left alone; the raw details never appearing in the stored file; duplicate questions grouped and counted; drafts quoting the exact passage and "needs owner input" when there is none; approve adding to the knowledge base, resolving the group and being picked up by the running bot; and nothing added without approval (digest, dismiss, refused answers, unknown or already resolved groups, and chatting itself all leave the knowledge base byte-for-byte unchanged). Approval tests run on a copy of the knowledge base. To check the tests really notice, two guards were broken on purpose (email masking removed; the digest quietly approving drafts) and four and one tests failed respectively, then the guards were restored.
+
+**Status.** Built and tested offline on sample data. It has not been run on a live client: no real visitor questions have gone through it, the grouping and the draft-answer matching are simple word-based rules that have only been checked on the sample knowledge base, and the masking has not been checked against real visitors' wording. No model is called and nothing is sent anywhere by any of this. On AWS Lambda the log sits in `/tmp` (short-lived, like the SQLite leads), so a Lambda client needs `UNANSWERED_PATH` on durable storage before this is useful.
+
 ## AI disclosure (EU AI Act Article 50)
 
 The widget says it is an AI before the visitor types anything: the header reads "AI assistant · answers from our help docs" and the greeting opens "Hi! I'm an AI assistant for Orbitly." The same line comes back from the API as `ai_disclosure` on the first turn of every conversation (no history, so a reloaded or resumed chat gets it again) and on every handover offer, so a client building their own front end can show it too. The handover form and the "talk to a person" replies say the visitor has been chatting with an AI assistant and a person will reply.
@@ -142,7 +169,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env          # set MODEL_PROVIDER and that provider's key
 python -m app.main            # http://127.0.0.1:8000 shows the demo page with the live widget
-pytest                        # 135 tests, no API key or AWS account needed
+pytest                        # 196 tests, no API key or AWS account needed
 ```
 
 To watch handover emails without a real mail account, run the bundled capture server and point SMTP at it:
@@ -157,14 +184,14 @@ For a client, swap `knowledge_base/*.md` for their help docs and set `COMPANY_NA
 
 ### API
 
-- `POST /chat` `{"message": "...", "history": [{"role": "visitor", "text": "..."}]}` returns `{"reply", "status", "citations": [{"source", "heading"}], "offer_handover", "handover_reason", "ai_disclosure"}` (`ai_disclosure` is the AI disclosure line on the first turn and on handover offers, otherwise `null`)
+- `POST /chat` `{"message": "...", "history": [{"role": "visitor", "text": "..."}], "page": "/pricing"}` (`page` is optional and only feeds the unanswered-question log) returns `{"reply", "status", "citations": [{"source", "heading"}], "offer_handover", "handover_reason", "ai_disclosure"}` (`ai_disclosure` is the AI disclosure line on the first turn and on handover offers, otherwise `null`)
 - `POST /handover` `{"name", "email", "question", "reason", "transcript"}` returns `{"ok", "lead_id", "message"}`
 - `GET /health`, `GET /widget.js`, `GET /` (demo page)
 - `GET /stats` (Bearer `STATS_TOKEN`, off when unset) returns the visit counter's events. The counter records page loads, widget loads and chat requests with no cookies and no personal data: time, path, an optional `?src=` tag so links in different places can be told apart, the referring domain only, and a coarse device class (desktop, mobile, bot, monitor). No IP address and no full user agent are stored.
 
 ## Tests
 
-135 pytest tests, every model and AWS call mocked, no API key, AWS account or network needed. GitHub Actions lints (`ruff`) and runs them on Python 3.9 and 3.12 on every push, lints the CloudFormation template (`cfn-lint`) and builds the arm64 Lambda package:
+196 pytest tests, every model and AWS call mocked, no API key, AWS account or network needed. GitHub Actions lints (`ruff`) and runs them on Python 3.9 and 3.12 on every push, lints the CloudFormation template (`cfn-lint`) and builds the arm64 Lambda package:
 
 - `/chat`: answers with checked citations, rejects citations to sections that weren't retrieved, "don't know" and "needs a person" paths, skips the model for human requests and off-topic questions, message length limit, per-minute and per-day rate limits, spoofed `X-Forwarded-For`, spend cap stops model calls, model errors fall back to handover, history trimming, tag-breaking injection stripped, and the exact shape of the Claude request (system prompt, JSON schema, fallbacks).
 - Handover: full chat-to-handover flow stored in a real SQLite file, bad emails rejected with nothing stored, failed notification keeps the lead, handover rate limit, SMTP message (TLS, login, Reply-To the visitor), **SMTP end to end against a real local SMTP server**, the Slack stub failing loudly, and the console notifier.
@@ -173,6 +200,7 @@ For a client, swap `knowledge_base/*.md` for their help docs and set `COMPANY_NA
 - Uptime check: `scripts/check_live.py` against a real local server, passing when healthy and failing with a reason when the answer is wrong or the host is unreachable.
 - AI disclosure: on the first turn, not repeated on the second, back on a new conversation, on every handover path (visitor asks, not in the docs, model asks for a person, model error), in the demo page's widget tag, the header, greeting and handover form of the widget, custom wording, blank wording falls back to the default, and only a recorded written request removes it.
 - Safe answers: figure checker (matching, mismatching, invented, price vs percentage, separators, dates), confidence rule and threshold, conflicting sources, blocked replies logged and handed over, nothing blocked leaks into the reply.
+- Monthly tuning: a log line for every decline path, masking of personal details, duplicate questions grouped, drafts from the client's own docs, approve adds to the knowledge base, and nothing added without approval (see Monthly tuning).
 - Retrieval: chunking, stemming, the refund question finding the right section, off-topic questions finding nothing.
 
 ## Tested live on 1 November 2026
@@ -341,6 +369,7 @@ The public page above is GitHub Pages serving `docs/`, built by `python scripts/
 - **Spend cap is checked before each call**, so a burst of simultaneous requests can go a few cents over the cap.
 - **Slack notifier is a stub.** It builds the message but raises instead of sending, so it can't silently drop leads. Console and SMTP are implemented and tested.
 - **No staff inbox or live chat takeover.** The handover is "leave your details and we'll email you", not a live agent joining the chat.
+- **The unanswered-question log has not been run on a live client.** Offline on sample data only; names in free text are masked only when introduced in the usual ways; grouping and draft matching are simple word rules (see Monthly tuning).
 - **Safe answers are a safety net, not a guarantee.** See the limits listed in the Safe answers section: figures in words are not read, and the confidence score measures word coverage, not meaning.
 - Prompt injection resistance was tested with the attempts listed above, not a full red-team suite.
 

@@ -44,6 +44,7 @@ class Settings:
     knowledge_base_dir: Path = ROOT / "knowledge_base"
     database_path: Path = ROOT / "data" / "chatbot.sqlite3"
     visits_path: Optional[Path] = None  # visit counter's JSONL; None = next to the database
+    unanswered_path: Optional[Path] = None  # unanswered-question log (JSONL); None = next to the database
     stats_token: str = ""  # Bearer token for GET /stats; empty switches the endpoint off
 
     model_provider: str = "anthropic"  # anthropic | bedrock | openai | gemini
@@ -101,6 +102,7 @@ class Settings:
             knowledge_base_dir=Path(e("KNOWLEDGE_BASE_DIR", str(ROOT / "knowledge_base"))),
             database_path=Path(e("DATABASE_PATH", str(ROOT / "data" / "chatbot.sqlite3"))),
             visits_path=Path(e("VISITS_PATH")) if e("VISITS_PATH") else None,
+            unanswered_path=Path(e("UNANSWERED_PATH")) if e("UNANSWERED_PATH") else None,
             stats_token=e("STATS_TOKEN", "").strip(),
             model_provider=provider,
             llm_model=e("LLM_MODEL", "").strip() or default_model,

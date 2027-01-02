@@ -1,0 +1,7 @@
+{"ts": "2026-12-31T07:00:00+00:00", "question": "Do you have an Android app?", "reason": "not_in_knowledge_base", "page": "/pricing"}
+{"ts": "2027-01-01T03:00:00+00:00", "question": "is there an android app for orbitly", "reason": "not_in_knowledge_base", "page": "/help"}
+{"ts": "2027-01-02T07:00:00+00:00", "question": "Android app available? my email is [email]", "reason": "low_confidence", "page": "/pricing"}
+{"ts": "2027-01-01T07:00:00+00:00", "question": "What is the response time for Growth plan support?", "reason": "low_confidence", "page": "/pricing"}
+{"ts": "2027-01-02T06:00:00+00:00", "question": "growth plan support response time?", "reason": "low_confidence", "page": "/pricing"}
+{"ts": "2027-01-02T04:00:00+00:00", "question": "Can I talk to a human please?", "reason": "visitor_asked_for_person", "page": "/contact"}
+{"ts": "2027-01-02T08:00:00+00:00", "question": "Do you sell gift vouchers?", "reason": "not_in_knowledge_base", "page": "/pricing"}
